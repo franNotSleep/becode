@@ -440,6 +440,13 @@ it, and the window says why in one line — a failed pull never blocks the boot.
 not touched (in-progress work; merging would change what gate 3 judges), and `run_project` does not
 pull at all — it runs after every edit.
 
+**The preview has an address bar, and it only takes paths.** The origin is the app's and is not
+typed; `previewUrl` (`lib/preview-url.ts`, `check:preview`) resolves the input with `URL` and
+refuses anything that lands on another origin. The agent moves the same preview with `show_page`,
+which records `{path, seq}` per app; `liveStatus` carries it and the window adopts each `seq`
+once, so a later poll never undoes a path the person typed. The bar cannot follow clicks *inside*
+the app — the frame is another origin — so it shows the last path typed or sent.
+
 **A service with a declared port gets a URL too.** It used to be apps only, so the backend showed as
 "up" with nothing to click — the one server whose logs you want is the one you cannot open. `Server`
 now carries an explicit `app` flag, because `url` was doubling as "is this an app", which is what
@@ -985,6 +992,7 @@ resolves a backslash as a path separator and lands on `https://evil.com` with th
 npm run typecheck            # tsc --noEmit
 npm run check:policy         # the role policy against 10 known allow/refuse cases — run this first
 npm run check:boot           # port math, liveness, and the env-file copy — no servers started
+npm run check:preview        # the preview address bar: paths only, never another origin
 npm run check:attachments    # the attachment allowlist and its caps — video refused, no network
 npm run check:db             # the store: projects, a chat keeping its worktree, the conversation
 npm run check:blobs          # object storage: round trip, content-addressing, key validation

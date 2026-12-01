@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { previewUrl } from "@/lib/preview-url";
 import { EASE_OUT } from "@/lib/ease";
 import type { ProjectDesign } from "@/agent/lib/impeccable";
 import { Button } from "@/components/motion/button";
@@ -26,6 +27,9 @@ type Server = {
   exitCode: number | null;
   pid?: number;
   app: boolean;
+  /** Where `show_page` last pointed this app, and when — adopted once per `pathSeq`. */
+  path?: string;
+  pathSeq?: number;
 };
 type Status = { branch?: string; servers: Server[] };
 type Design = { design: ProjectDesign; docs: { path: string; text: string }[] };
@@ -76,6 +80,9 @@ export function WorkshopWindow({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  /** The path each app's preview shows. Only ever a path: the origin is the app's, not typed. */
+  const [paths, setPaths] = useState<Record<string, string>>({});
+  const seen = useRef<Record<string, number>>({});
 
   const refresh = useCallback(async () => {
     const next = await fetch("/api/agent/status")
@@ -94,6 +101,26 @@ export function WorkshopWindow({
 
   const anyUp = status.servers.some((server) => server.running);
   const current = status.servers.find((server) => server.name === surface);
+  const href = current?.url ? previewUrl(current.url, paths[current.name] ?? "/") ?? current.url : undefined;
+
+  // The agent called `show_page`: go there, once. A later poll carries the same seq and is ignored,
+  // so it never takes back a path the person typed since.
+  useEffect(() => {
+    const moved = status.servers.filter(
+      (server) => server.path && server.pathSeq && server.pathSeq > (seen.current[server.name] ?? 0),
+    );
+    if (!moved.length) return;
+    for (const server of moved) seen.current[server.name] = server.pathSeq ?? 0;
+    setPaths((previous) => ({
+      ...previous,
+      ...Object.fromEntries(moved.map((server) => [server.name, server.path ?? "/"])),
+    }));
+    const last = moved.at(-1);
+    if (last?.app) {
+      setSurface(last.name);
+      setLogs(false);
+    }
+  }, [status.servers]);
 
   /**
    * Follow the app the person is most likely to want, but never argue with a click.
@@ -184,7 +211,7 @@ export function WorkshopWindow({
               >
                 <ScrollTextIcon />
               </ToolbarButton>
-              <ToolbarButton href={current.url} label={`Open ${current.name} in a new tab`}>
+              <ToolbarButton href={href} label={`Open ${current.name} in a new tab`}>
                 <ExternalLinkIcon />
               </ToolbarButton>
             </>
@@ -222,7 +249,17 @@ export function WorkshopWindow({
           </p>
         ) : null}
 
+        {current?.url && current.running && current.app && !logs ? (
+          <AddressBar
+            base={current.url}
+            href={href ?? current.url}
+            key={href}
+            onGo={(path) => setPaths((previous) => ({ ...previous, [current.name]: path }))}
+          />
+        ) : null}
+
         <Stage
+          href={href}
           key={`${surface}:${logs}`}
           logs={logs}
           narrow={narrow}
@@ -244,6 +281,7 @@ export function WorkshopWindow({
  * makes it read as a page reload. Reduced motion gets the swap with no fade, not a slower one.
  */
 function Stage({
+  href,
   logs,
   narrow,
   projectId,
@@ -251,6 +289,7 @@ function Stage({
   server,
   surface,
 }: {
+  readonly href?: string;
   readonly logs: boolean;
   readonly narrow: boolean;
   readonly projectId?: string;
@@ -267,6 +306,7 @@ function Stage({
       transition={{ duration: reduce ? 0 : 0.18, ease: EASE_OUT }}
     >
       <StageBody
+        href={href}
         logs={logs}
         narrow={narrow}
         projectId={projectId}
@@ -279,6 +319,7 @@ function Stage({
 }
 
 function StageBody({
+  href,
   logs,
   narrow,
   projectId,
@@ -286,6 +327,7 @@ function StageBody({
   server,
   surface,
 }: {
+  readonly href?: string;
   readonly logs: boolean;
   readonly narrow: boolean;
   readonly projectId?: string;
@@ -333,8 +375,8 @@ function StageBody({
           "h-full w-full border-0 bg-white",
           narrow && "h-[844px] max-h-full w-[390px] shrink-0 rounded-xl border border-border/60",
         )}
-        key={`${server.url}:${reloads}`}
-        src={server.url}
+        key={`${href}:${reloads}`}
+        src={href ?? server.url}
         title={server.name}
       />
     </div>
@@ -455,5 +497,63 @@ function ToolbarButton({
     <button aria-label={label} className={className} onClick={onClick} title={label} type="button">
       {children}
     </button>
+  );
+}
+
+/**
+ * The preview's address bar: the app's origin, fixed, and a path the person may type.
+ *
+ * Fixed because the preview exists to show the branch being changed, not to browse — anything
+ * that resolves to another origin is refused by `previewUrl`, the same check `show_page` uses.
+ *
+ * ponytail: shows the last path typed or sent by the agent, not where clicks inside the app went.
+ * The frame is another origin, so its location is unreadable without the target app's help.
+ */
+function AddressBar({
+  base,
+  href,
+  onGo,
+}: {
+  readonly base: string;
+  readonly href: string;
+  readonly onGo: (path: string) => void;
+}) {
+  const origin = new URL(base);
+  const url = new URL(href);
+  const shown = url.pathname + url.search + url.hash;
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <form
+      className="flex h-9 shrink-0 items-center border-border/60 border-b px-4 font-mono text-xs"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const input = new FormData(event.currentTarget).get("path");
+        const next = previewUrl(base, typeof input === "string" ? input : "");
+        if (!next) return setInvalid(true);
+        const resolved = new URL(next);
+        onGo(resolved.pathname + resolved.search + resolved.hash);
+      }}
+    >
+      <span className="shrink-0 select-none text-muted-foreground">{origin.host}</span>
+      <input
+        aria-invalid={invalid}
+        aria-label={`Path on ${origin.host}`}
+        autoComplete="off"
+        className={cn(
+          "min-w-0 flex-1 rounded-sm bg-transparent px-0.5 py-1 text-foreground outline-none",
+          invalid && "ring-1 ring-destructive",
+        )}
+        defaultValue={shown}
+        name="path"
+        onChange={() => setInvalid(false)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape") return;
+          event.currentTarget.value = shown;
+          setInvalid(false);
+        }}
+        spellCheck={false}
+        title={invalid ? `Only paths on ${origin.host}` : undefined}
+      />
+    </form>
   );
 }

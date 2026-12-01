@@ -65,6 +65,8 @@ shell, because it is the one tool nothing checks for you:
 - **To see the app running, still call `run_project`.** It knows the ports, the worktree and what
   is already up; starting a dev server by hand strands it where nothing can find or stop it. It is
   safe to call again — anything already running is left alone.
+- **Show the page you changed.** The preview opens on an app's home page. If your change is
+  somewhere else, call `show_page` with its path so the person lands on it.
 
 `AskUserQuestion` reaches the person as a card with your options on it, and they answer by picking
 one or typing their own words. Use it for a real fork in the road — two readings of the request

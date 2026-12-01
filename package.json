@@ -16,6 +16,7 @@
     "start:eve": "eve start",
     "check:policy": "node --experimental-strip-types --env-file-if-exists=.env.local roles/check.ts",
     "check:boot": "node --experimental-strip-types agent/lib/boot.check.ts",
+    "check:preview": "node --experimental-strip-types lib/preview-url.check.ts",
     "check:attachments": "node --experimental-strip-types agent/lib/attachments.check.ts",
     "check:db": "node --experimental-strip-types agent/lib/db.check.ts",
     "check:blobs": "node --experimental-strip-types --env-file-if-exists=.env.local agent/lib/blobs.check.ts",

@@ -9,6 +9,7 @@ import { addProject, allProjects, findProject } from "../lib/db.ts";
 import { append, emptyBuffer, type LogBuffer, since, tail } from "../lib/logs.ts";
 import { holders, isListening, release } from "../lib/ports.ts";
 import { appUrls, publicUrl, type Project } from "../lib/projects.ts";
+import { previewUrl } from "../../lib/preview-url.ts";
 import { changedFiles, createWorktree, git, remoteHasBranch } from "../lib/git.ts";
 import { impeccableContext, type ImpeccableState } from "../lib/impeccable.ts";
 import { rolePolicy } from "../lib/roles.ts";
@@ -289,6 +290,34 @@ export function becodeTools(chat: Chat) {
     { annotations: { readOnlyHint: true } },
   );
 
+  const showPage = tool(
+    "show_page",
+    "Point the user's preview at a page of a running app — the one you just changed, usually. " +
+      "Takes a path on that app (`/events/123?tab=tickets`); other origins are refused. Call " +
+      "run_project first. Not needed for the home page, which is where the preview starts.",
+    {
+      path: z.string().describe("Path, query and hash on the app, e.g. /events/123."),
+      app: z.string().optional().describe("App name from run_project. Omit for the first app."),
+    },
+    async ({ path, app }) => {
+      const server = app
+        ? live.get(app)
+        : [...live.values()].find((candidate) => candidate.app && candidate.url);
+      if (!server?.app || !server.url) {
+        throw new Error(
+          app
+            ? `"${app}" is not a running app. Known: ${[...live.keys()].join(", ") || "nothing yet"}.`
+            : "No app is running. Call run_project first.",
+        );
+      }
+      const href = previewUrl(server.url, path);
+      if (!href) throw new Error(`The preview only shows ${server.url}; give a path on it.`);
+      const url = new URL(href);
+      pages.set(server.name, { path: url.pathname + url.search + url.hash, seq: Date.now() });
+      return reply({ showing: href, next: "The preview will move there within a few seconds." });
+    },
+  );
+
   const openPullRequest = tool(
     "open_pull_request",
     "Open a pull request with the work in the current task worktree. This is the only way a " +
@@ -432,6 +461,7 @@ export function becodeTools(chat: Chat) {
       startTask,
       runProject,
       readLogs,
+      showPage,
       openPullRequest,
       proposeProject,
       fileRequestTool,
@@ -459,6 +489,11 @@ type Server = {
 };
 
 const live = new Map<string, Server>();
+/**
+ * Where `show_page` last pointed each app's preview. `seq` lets the window adopt an agent's move
+ * exactly once, so a poll never overwrites a path the person typed afterwards.
+ */
+const pages = new Map<string, { path: string; seq: number }>();
 let appOwner: string | undefined;
 
 /**
@@ -755,6 +790,8 @@ export async function liveStatus() {
       exitCode: s.child.exitCode,
       pid: s.child.pid,
       app: s.app,
+      path: pages.get(s.name)?.path,
+      pathSeq: pages.get(s.name)?.seq,
     })),
   );
   return { branch: servers.some((s) => s.app && s.running) ? appOwner : undefined, servers };
